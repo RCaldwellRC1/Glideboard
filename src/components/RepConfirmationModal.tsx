@@ -21,6 +21,8 @@ interface RepConfirmationModalProps {
 
 // How long the learning-feedback card stays up before auto-closing.
 const FEEDBACK_DURATION_MS = 2000;
+const MAX_REPS_PER_SET = 500;
+const REP_LIMIT_MESSAGE = 'Maximum of 500 Reps per set. Please enter a new count.';
 
 export function RepConfirmationModal({
   visible,
@@ -34,6 +36,7 @@ export function RepConfirmationModal({
 }: RepConfirmationModalProps) {
   const theme = useTheme();
   const [inputValue, setInputValue] = useState('');
+  const [validationMessage, setValidationMessage] = useState('');
   const inputRef = useRef<TextInput>(null);
 
   const showingFeedback = !!learningMessage;
@@ -42,6 +45,7 @@ export function RepConfirmationModal({
   useEffect(() => {
     if (visible) {
       setInputValue('');
+      setValidationMessage('');
       // Focus the input after a brief delay to ensure modal is rendered
       setTimeout(() => {
         inputRef.current?.focus();
@@ -61,14 +65,25 @@ export function RepConfirmationModal({
   }, [showingFeedback, onFinishFeedback]);
 
   const handleConfirm = () => {
-    Keyboard.dismiss();
     const parsed = parseInt(inputValue, 10);
-    if (!isNaN(parsed) && parsed >= 0) {
-      onConfirm(parsed);
-    } else {
-      // If empty or invalid, use the auto count
-      onConfirm(autoCount);
+    const confirmedCount = !isNaN(parsed) && parsed >= 0 ? parsed : autoCount;
+    if (confirmedCount > MAX_REPS_PER_SET) {
+      setValidationMessage(REP_LIMIT_MESSAGE);
+      return;
     }
+
+    Keyboard.dismiss();
+    setValidationMessage('');
+    onConfirm(confirmedCount);
+  };
+
+  const handleDismiss = () => {
+    if (autoCount > MAX_REPS_PER_SET) {
+      setValidationMessage(REP_LIMIT_MESSAGE);
+      return;
+    }
+    setValidationMessage('');
+    onDismiss();
   };
 
   const handleRedo = () => {
@@ -80,7 +95,7 @@ export function RepConfirmationModal({
     if (showingFeedback) {
       onFinishFeedback?.();
     } else {
-      onDismiss();
+      handleDismiss();
     }
   };
 
@@ -89,7 +104,7 @@ export function RepConfirmationModal({
       visible={visible}
       transparent
       animationType="fade"
-      onRequestClose={showingFeedback ? onFinishFeedback : onDismiss}
+      onRequestClose={showingFeedback ? onFinishFeedback : handleDismiss}
     >
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -130,7 +145,7 @@ export function RepConfirmationModal({
               <>
                 {/* Close button */}
                 <Pressable
-                  onPress={onDismiss}
+                  onPress={handleDismiss}
                   className="absolute top-4 right-4 w-8 h-8 items-center justify-center"
                 >
                   <X size={24} color={theme.subText} />
@@ -151,7 +166,10 @@ export function RepConfirmationModal({
                   <TextInput
                     ref={inputRef}
                     value={inputValue}
-                    onChangeText={setInputValue}
+                    onChangeText={value => {
+                      setInputValue(value);
+                      setValidationMessage('');
+                    }}
                     keyboardType="number-pad"
                     returnKeyType="done"
                     onSubmitEditing={handleConfirm}
@@ -161,6 +179,12 @@ export function RepConfirmationModal({
                     className={`text-orange-500 font-bold text-center rounded-xl px-6 py-3 ${isLarge ? 'text-4xl min-w-[150px]' : 'text-5xl min-w-[168px]'}`}
                   />
                 </View>
+
+                {validationMessage ? (
+                  <Text accessibilityRole="alert" style={{ color: '#ef4444' }} className="text-center text-sm font-semibold mb-4">
+                    {validationMessage}
+                  </Text>
+                ) : null}
 
                 {/* Confirm button */}
                 <Pressable
@@ -189,7 +213,7 @@ export function RepConfirmationModal({
 
                 {/* Skip action */}
                 <Pressable
-                  onPress={onDismiss}
+                  onPress={handleDismiss}
                   className="py-2 mt-1 items-center active:opacity-70"
                 >
                   <Text style={{ color: theme.subText }} className={`${isLarge ? 'text-sm' : 'text-base'} opacity-60`}>

@@ -208,6 +208,64 @@ export function getRepMilestoneDate(
   return null;
 }
 
+export const REP_MILESTONE_TARGETS = [
+  100, 500, 1000, 2000, 5000, 7500, 10000, 15000, 20000, 25000,
+  30000, 35000, 40000, 45000, 50000, 60000, 70000, 80000, 90000, 100000,
+] as const;
+
+export interface RepMilestoneProgress {
+  totalReps: number;
+  completedLaps: number;
+  currentLap: number;
+  currentLapReps: number;
+  milestones: { reps: number; dates: Date[] }[];
+}
+
+// Derive each lap from workout history so lifetime reps remain untouched while
+// the milestone cards can reset and preserve the date of every completion.
+export function getRepMilestoneProgress(workoutHistory: Workout[]): RepMilestoneProgress {
+  const milestoneDates = new Map<number, Date[]>();
+  const events = workoutHistory.flatMap(workout =>
+    workout.sets
+      .filter(set => set.reps > 0)
+      .map(set => ({
+        reps: set.reps,
+        date: new Date(set.timestamp ?? workout.date),
+      }))
+  ).sort((a, b) => a.date.getTime() - b.date.getTime());
+
+  let totalReps = 0;
+  for (const event of events) {
+    const previousTotal = totalReps;
+    totalReps += event.reps;
+
+    const firstLap = Math.floor(previousTotal / 100000);
+    const lastLap = Math.floor((totalReps - 1) / 100000);
+    for (let lap = firstLap; lap <= lastLap; lap++) {
+      for (const reps of REP_MILESTONE_TARGETS) {
+        const threshold = lap * 100000 + reps;
+        if (previousTotal < threshold && totalReps >= threshold) {
+          const dates = milestoneDates.get(reps) ?? [];
+          dates.push(event.date);
+          milestoneDates.set(reps, dates);
+        }
+      }
+    }
+  }
+
+  const completedLaps = Math.floor(totalReps / 100000);
+  return {
+    totalReps,
+    completedLaps,
+    currentLap: completedLaps + 1,
+    currentLapReps: totalReps % 100000,
+    milestones: REP_MILESTONE_TARGETS.map(reps => ({
+      reps,
+      dates: milestoneDates.get(reps) ?? [],
+    })),
+  };
+}
+
 // The date a rolling `windowDays`-day window first contained `count` workout
 // sessions (drives the "3 Workouts in a Week" trophy). Returns the date of the
 // session that completed the window.

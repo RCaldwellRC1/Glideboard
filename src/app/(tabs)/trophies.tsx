@@ -24,7 +24,7 @@ import {
   calculateCurrentStreak,
   getExercisePRDate,
   getFirstWorkoutDate,
-  getRepMilestoneDate,
+  getRepMilestoneProgress,
   getSessionsInWindowDate,
   getStreakEarnedDate,
   getWeeklyStreakEarnedDate,
@@ -44,12 +44,15 @@ interface TrophyCardProps {
   // When earned, the date it was achieved (e.g. "Mar 12, 2026"). Shown in
   // orange under the description so users can see when they hit each milestone.
   dateLabel?: string | null;
+  accentColor?: string;
+  celebrationLevel?: number;
   onPress?: () => void;
   isSelectable?: boolean;
 }
 
-function TrophyCard({ icon, title, description, earned, isLarge, dateLabel, onPress, isSelectable }: TrophyCardProps) {
+function TrophyCard({ icon, title, description, earned, isLarge, dateLabel, accentColor, onPress, isSelectable }: TrophyCardProps) {
   const theme = useTheme();
+  const earnedColor = accentColor ?? '#f97316';
   const IconComponent = {
     trophy: Trophy,
     target: Target,
@@ -59,14 +62,14 @@ function TrophyCard({ icon, title, description, earned, isLarge, dateLabel, onPr
 
   const content = (
     <View
-      style={{ backgroundColor: earned ? theme.card : `${theme.card}88`, borderColor: earned ? '#f97316' : theme.border, minHeight: isLarge ? 140 : 130 }}
+      style={{ backgroundColor: earned ? theme.card : `${theme.card}88`, borderColor: earned ? earnedColor : theme.border, minHeight: isLarge ? 140 : 130 }}
       className={`flex-1 m-1.5 rounded-2xl p-3 items-center ${earned ? 'border-2' : 'border'}`}
     >
       <View
         className={`rounded-xl items-center justify-center mb-2 ${isLarge ? 'w-12 h-12' : 'w-10 h-10'}`}
-        style={{ backgroundColor: earned ? 'rgba(249,115,22,0.1)' : theme.background }}
+        style={{ backgroundColor: earned ? `${earnedColor}22` : theme.background }}
       >
-        <IconComponent size={isLarge ? 24 : 20} color={earned ? '#f97316' : theme.subText} />
+        <IconComponent size={isLarge ? 24 : 20} color={earned ? earnedColor : theme.subText} />
       </View>
       <Text
         style={{ color: earned ? theme.text : theme.subText }}
@@ -82,10 +85,11 @@ function TrophyCard({ icon, title, description, earned, isLarge, dateLabel, onPr
       >
         {description}
       </Text>
-      {earned && dateLabel ? (
+      {dateLabel ? (
         <Text
-          className={`text-orange-500/80 font-medium text-center mt-1 ${isLarge ? 'text-xs' : 'text-xs'}`}
-          numberOfLines={1}
+          style={{ color: earned ? earnedColor : theme.subText }}
+          className="font-medium text-center mt-1 text-[10px]"
+          numberOfLines={3}
         >
           {dateLabel}
         </Text>
@@ -93,8 +97,8 @@ function TrophyCard({ icon, title, description, earned, isLarge, dateLabel, onPr
 
       {isSelectable && (
         <View className="mt-1.5 flex-row items-center">
-          <Sparkles size={10} color={earned ? "#f97316" : "#4b5563"} />
-          <Text className={`text-[10px] ${earned ? 'text-orange-500/60' : 'text-gray-600'} font-bold ml-1 uppercase`}>
+          <Sparkles size={10} color={earned ? earnedColor : "#4b5563"} />
+          <Text style={{ color: earned ? earnedColor : '#4b5563' }} className="text-[10px] font-bold ml-1 uppercase">
             {earned ? 'Share' : 'Goal'}
           </Text>
         </View>
@@ -111,6 +115,191 @@ function TrophyCard({ icon, title, description, earned, isLarge, dateLabel, onPr
   }
 
   return content;
+}
+
+const REP_MILESTONE_TIERS = [
+  { reps: 50000, title: 'MILESTONE', caption: 'HALFWAY TO THE SUMMIT', colors: ['#38200f', '#17100c'] as const },
+  { reps: 60000, title: 'VETERAN', caption: 'A RARE LEVEL OF CONSISTENCY', colors: ['#3b1d0b', '#17100c'] as const },
+  { reps: 70000, title: 'ELITE', caption: 'BUILT REP BY REP', colors: ['#40200a', '#17100c'] as const },
+  { reps: 80000, title: 'MASTER', caption: 'THE SUMMIT IS IN SIGHT', colors: ['#482407', '#17100c'] as const },
+  { reps: 90000, title: 'LEGEND', caption: 'ONE FINAL PUSH TO 100,000', colors: ['#542907', '#17100c'] as const },
+];
+const REP_COMPLETION_NAMES = ['First Completion', 'Second Time', 'Third Time', 'Fourth Time', 'Fifth Time', 'Sixth Time', 'Seventh Time', 'Eighth Time', 'Ninth Time', 'Tenth Time'];
+
+function repMilestoneDateLabel(dates: Date[], earned: boolean): string | null {
+  if (dates.length === 0) return null;
+  if (!earned) return `First earned: ${formatTrophyDate(dates[0])}`;
+
+  const visibleDates = dates.length <= 2
+    ? dates.map((date, index) => `Lap ${index + 1}: ${formatTrophyDate(date)}`)
+    : [
+        `Lap 1: ${formatTrophyDate(dates[0])}`,
+        `Lap 2: ${formatTrophyDate(dates[1])}`,
+        `Lap ${dates.length}: ${formatTrophyDate(dates[dates.length - 1])}`,
+      ];
+  return visibleDates.join('  ·  ');
+}
+
+function RepMilestoneCard({
+  reps,
+  dates,
+  earned,
+  currentLap,
+  isLarge,
+  onPress,
+}: {
+  reps: number;
+  dates: Date[];
+  earned: boolean;
+  currentLap: number;
+  isLarge: boolean;
+  onPress: () => void;
+}) {
+  const theme = useTheme();
+  const tier = REP_MILESTONE_TIERS.find(item => item.reps === reps);
+  const isSilver = currentLap > 1;
+  const accent = earned ? (isSilver ? '#8792A0' : '#f97316') : theme.subText;
+  const baseColors = earned
+    ? (isSilver ? ['#313943', '#11151a'] as const : tier?.colors ?? ['#38200f', '#17100c'] as const)
+    : [theme.card, theme.card] as const;
+  const historyLabel = repMilestoneDateLabel(dates, earned);
+
+  return (
+    <Pressable onPress={onPress} className="active:opacity-85" style={{ marginVertical: 5 }}>
+      <LinearGradient
+        colors={baseColors}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={{
+          minHeight: isLarge ? 142 : 126,
+          borderRadius: 18,
+          borderWidth: earned ? 2 : 1,
+          borderColor: earned ? accent : theme.border,
+          padding: isLarge ? 18 : 16,
+          justifyContent: 'center',
+          overflow: 'hidden',
+          shadowColor: accent,
+          shadowOpacity: earned && reps >= 80000 ? 0.25 : 0,
+          shadowRadius: 18,
+          elevation: earned && reps >= 80000 ? 5 : 0,
+        }}
+      >
+        {earned && reps >= 70000 && (
+          <View pointerEvents="none" style={{ position: 'absolute', right: 18, top: 16, opacity: 0.22 }}>
+            <Sparkles size={isLarge ? 34 : 28} color={accent} />
+          </View>
+        )}
+        <View className="flex-row items-center">
+          <View
+            style={{ width: isLarge ? 60 : 54, height: isLarge ? 60 : 54, borderRadius: 30, backgroundColor: earned ? `${accent}22` : theme.background, borderColor: earned ? `${accent}99` : theme.border }}
+            className="items-center justify-center border"
+          >
+            <Trophy size={isLarge ? 30 : 26} color={accent} fill={earned ? `${accent}44` : 'transparent'} />
+          </View>
+          <View className="flex-1 ml-4">
+            <View className="flex-row items-center justify-between">
+              <Text style={{ color: earned ? accent : theme.subText }} className="font-black text-xs tracking-widest">
+                {tier?.title}
+              </Text>
+              <Text style={{ color: earned ? accent : theme.subText }} className="font-bold text-[10px]">
+                {earned ? `LAP ${currentLap}` : `LOCKED · LAP ${currentLap}`}
+              </Text>
+            </View>
+            <Text style={{ color: earned ? theme.text : theme.subText }} className={`font-black mt-1 ${isLarge ? 'text-3xl' : 'text-2xl'}`}>
+              {reps.toLocaleString()} REPS
+            </Text>
+            <Text style={{ color: earned ? theme.subText : `${theme.subText}aa` }} className="font-semibold text-xs mt-0.5">
+              {tier?.caption}
+            </Text>
+            {historyLabel && (
+              <Text style={{ color: earned ? accent : theme.subText }} className="font-medium text-[10px] mt-2" numberOfLines={3}>
+                {historyLabel}
+              </Text>
+            )}
+          </View>
+        </View>
+      </LinearGradient>
+    </Pressable>
+  );
+}
+
+function RepSummitCard({
+  dates,
+  completedLaps,
+  currentLap,
+  isLarge,
+  onPress,
+}: {
+  dates: Date[];
+  completedLaps: number;
+  currentLap: number;
+  isLarge: boolean;
+  onPress: () => void;
+}) {
+  const theme = useTheme();
+  const isSilver = completedLaps >= 2;
+  const accent = isSilver ? '#8792A0' : '#f97316';
+  const shine = isSilver ? '#e6e9ed' : '#ffd6a5';
+  const completionCount = Math.min(completedLaps, 10);
+  const history = dates.slice(0, 10);
+
+  return (
+    <Pressable onPress={onPress} className="active:opacity-90" style={{ marginVertical: 7 }}>
+      <LinearGradient
+        colors={completedLaps > 0 ? (isSilver ? ['#3b424b', '#171b20', '#101216'] : ['#673307', '#291708', '#100d0b']) : [theme.card, theme.card]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={{
+          minHeight: isLarge ? 360 : 330,
+          borderRadius: 22,
+          borderWidth: completedLaps > 0 ? 3 : 1,
+          borderColor: completedLaps > 0 ? accent : theme.border,
+          padding: isLarge ? 22 : 18,
+          alignItems: 'center',
+          justifyContent: 'center',
+          overflow: 'hidden',
+          shadowColor: accent,
+          shadowOpacity: completedLaps > 0 ? 0.38 : 0,
+          shadowRadius: 26,
+          elevation: completedLaps > 0 ? 8 : 0,
+        }}
+      >
+        {completedLaps > 0 && (
+          <>
+            <View pointerEvents="none" style={{ position: 'absolute', top: 18, left: 18, opacity: 0.65 }}><Sparkles size={20} color={shine} /></View>
+            <View pointerEvents="none" style={{ position: 'absolute', top: 30, right: 22, opacity: 0.55 }}><Star size={18} color={shine} fill={shine} /></View>
+            <View pointerEvents="none" style={{ position: 'absolute', bottom: 24, right: 28, opacity: 0.35 }}><Sparkles size={24} color={shine} /></View>
+          </>
+        )}
+        <View
+          style={{ width: isLarge ? 86 : 78, height: isLarge ? 86 : 78, borderRadius: 44, borderWidth: 2, borderColor: completedLaps > 0 ? accent : theme.border, backgroundColor: completedLaps > 0 ? `${accent}22` : theme.background }}
+          className="items-center justify-center"
+        >
+          <Trophy size={isLarge ? 46 : 40} color={completedLaps > 0 ? shine : theme.subText} fill={completedLaps > 0 ? `${accent}66` : 'transparent'} />
+        </View>
+        <Text style={{ color: completedLaps > 0 ? shine : theme.subText }} className={`font-black text-center mt-3 ${isLarge ? 'text-4xl' : 'text-3xl'}`}>
+          100,000 REPS
+        </Text>
+        <Text style={{ color: completedLaps > 0 ? accent : theme.subText }} className="font-black text-sm uppercase mt-1">
+          {completedLaps > 0 ? REP_COMPLETION_NAMES[completionCount - 1] : `THE SUMMIT · LAP ${currentLap}`}
+        </Text>
+        {history.length > 0 && (
+          <View className="w-full flex-row flex-wrap justify-center mt-4">
+            {history.map((date, index) => (
+              <Text key={`${index}-${date.getTime()}`} style={{ color: accent, width: '50%' }} className="text-center font-semibold text-[10px] py-1">
+                {REP_COMPLETION_NAMES[index]} · {formatTrophyDate(date)}
+              </Text>
+            ))}
+          </View>
+        )}
+        {completedLaps === 0 && (
+          <Text style={{ color: theme.subText }} className="text-center text-xs mt-2">
+            Every rep brings you closer to the summit.
+          </Text>
+        )}
+      </LinearGradient>
+    </Pressable>
+  );
 }
 
 interface PRCardProps {
@@ -426,6 +615,20 @@ function FullScreenTrophyModal({
   trophy: TrophyCardProps | null;
   onClose: () => void;
 }) {
+  const rotation = useSharedValue(0);
+  useEffect(() => {
+    if (trophy?.earned) {
+      rotation.value = withRepeat(withTiming(360, { duration: 45000 }), -1, false);
+    } else {
+      cancelAnimation(rotation);
+      rotation.value = 0;
+    }
+  }, [rotation, trophy?.earned, trophy?.accentColor]);
+
+  const rotateStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${rotation.value}deg` }],
+  }));
+
   if (!trophy) return null;
 
   const IconComponent = {
@@ -435,25 +638,16 @@ function FullScreenTrophyModal({
     trending: TrendingUp,
   }[trophy.icon] || Trophy;
 
-  // Premium Luster Palette
-  const goldDark = '#856A1B';
-  const goldBase = '#D4AF37';
-  const goldBright = '#FDB931';
-  const goldHighlight = '#FFF9E3';
-
-  // Rotating animation for the halo
-  const rotation = useSharedValue(0);
-  useEffect(() => {
-    if (trophy.earned) {
-      rotation.value = withRepeat(withTiming(360, { duration: 45000 }), -1, false);
-    } else {
-      rotation.value = 0;
-    }
-  }, [trophy.earned]);
-
-  const rotateStyle = useAnimatedStyle(() => ({
-    transform: [{ rotate: `${rotation.value}deg` }],
-  }));
+  const celebrationLevel = trophy.celebrationLevel ?? 0;
+  const isMajorMilestone = celebrationLevel >= 5;
+  const isSummit = celebrationLevel >= 10;
+  const isSilver = trophy.accentColor === '#8792A0';
+  const goldDark = isSilver ? '#59616d' : '#856A1B';
+  const goldBase = trophy.accentColor ?? '#D4AF37';
+  const goldBright = isSilver ? '#dbe0e6' : '#FDB931';
+  const goldHighlight = isSilver ? '#f7f8fa' : '#FFF9E3';
+  const medallionSize = isSummit ? 168 : isMajorMilestone ? 148 : 128;
+  const haloSize = isSummit ? 238 : isMajorMilestone ? 210 : 200;
 
   return (
     <View style={[StyleSheet.absoluteFill, { zIndex: 100 }]} className="items-center justify-center p-4">
@@ -468,9 +662,9 @@ function FullScreenTrophyModal({
         style={{
           backgroundColor: trophy.earned ? goldBase : '#4b5563',
           shadowColor: trophy.earned ? goldBase : '#000',
-          shadowOpacity: 0.9,
-          shadowRadius: 40,
-          elevation: 25,
+          shadowOpacity: trophy.earned ? (isSummit ? 1 : 0.9) : 0,
+          shadowRadius: isSummit ? 52 : isMajorMilestone ? 46 : 40,
+          elevation: isSummit ? 32 : 25,
         }}
       >
         {trophy.earned && (
@@ -486,7 +680,7 @@ function FullScreenTrophyModal({
         <View className="flex-1 rounded-[37px] overflow-hidden bg-black">
           {trophy.earned ? (
             <LinearGradient
-              colors={['#1a1405', '#000', '#1a1405']}
+              colors={isSilver ? ['#141920', '#000', '#141920'] : ['#1a1405', '#000', '#1a1405']}
               style={StyleSheet.absoluteFill}
             />
           ) : (
@@ -513,7 +707,7 @@ function FullScreenTrophyModal({
                    style={{ paddingHorizontal: 10, paddingVertical: 3, borderRadius: 999 }}
                 >
                   <Text style={{ color: '#000', fontWeight: '900', fontSize: 7.5, letterSpacing: 1, textAlign: 'center' }}>
-                    {trophy.earned ? 'OFFICIAL ACHIEVEMENT' : 'GOAL LOCKED'}
+                    {trophy.earned ? (isSummit ? '100,000 REP SUMMIT' : isMajorMilestone ? 'MAJOR REP MILESTONE' : 'OFFICIAL ACHIEVEMENT') : 'GOAL LOCKED'}
                   </Text>
                 </LinearGradient>
               </View>
@@ -526,15 +720,15 @@ function FullScreenTrophyModal({
               {trophy.earned && (
                 <>
                    {/* Layered soft halos for depth */}
-                   <View style={{ position: 'absolute', width: 200, height: 200, borderRadius: 100, backgroundColor: goldBase, opacity: 0.02 }} />
-                   <View style={{ position: 'absolute', width: 170, height: 170, borderRadius: 85, backgroundColor: goldBright, opacity: 0.04 }} />
+                   <View style={{ position: 'absolute', width: haloSize, height: haloSize, borderRadius: haloSize / 2, backgroundColor: goldBase, opacity: isSummit ? 0.08 : 0.04 }} />
+                   <View style={{ position: 'absolute', width: haloSize - 30, height: haloSize - 30, borderRadius: (haloSize - 30) / 2, backgroundColor: goldBright, opacity: isSummit ? 0.09 : 0.05 }} />
 
                    <Animated.View style={[{ position: 'absolute' }, rotateStyle]}>
                       <View
                         style={{
-                          width: 150,
-                          height: 150,
-                          borderRadius: 75,
+                          width: haloSize - 50,
+                          height: haloSize - 50,
+                          borderRadius: (haloSize - 50) / 2,
                           borderWidth: 1.2,
                           borderColor: goldBase,
                           opacity: 0.2,
@@ -546,17 +740,21 @@ function FullScreenTrophyModal({
               )}
 
               <View
-                className="w-32 h-32 rounded-full items-center justify-center border-2"
                 style={{
+                  width: medallionSize,
+                  height: medallionSize,
+                  borderRadius: medallionSize / 2,
                   borderColor: trophy.earned ? goldBase : '#222',
                   backgroundColor: 'rgba(10, 10, 10, 0.8)',
+                  borderWidth: 2,
                   shadowColor: trophy.earned ? goldBright : '#000',
                   shadowOpacity: 0.3,
                   shadowRadius: 10,
                 }}
+                className="items-center justify-center border-2"
               >
                 <IconComponent
-                  size={55}
+                  size={isSummit ? 82 : isMajorMilestone ? 68 : 55}
                   color={trophy.earned ? goldHighlight : '#4b5563'}
                   fill={trophy.earned ? goldBase : 'transparent'}
                   strokeWidth={1.5}
@@ -564,7 +762,7 @@ function FullScreenTrophyModal({
               </View>
             </View>
 
-            <Text adjustsFontSizeToFit numberOfLines={1} className={`${trophy.earned ? 'text-white' : 'text-gray-500'} font-black text-xl text-center mb-0.5 uppercase tracking-tight`}>
+            <Text adjustsFontSizeToFit numberOfLines={1} className={`${trophy.earned ? 'text-white' : 'text-gray-500'} font-black ${isSummit ? 'text-3xl' : isMajorMilestone ? 'text-2xl' : 'text-xl'} text-center mb-0.5 uppercase tracking-tight`}>
               {trophy.title}
             </Text>
 
@@ -589,7 +787,7 @@ function FullScreenTrophyModal({
 
           {/* Footer Branding - scaled down */}
           <View className="items-center pb-6 px-10">
-             <Text numberOfLines={1} adjustsFontSizeToFit className="text-[#D4AF37] font-black text-xl tracking-[0.2em] uppercase italic" style={{ shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 2, elevation: 5 }}>
+             <Text numberOfLines={1} adjustsFontSizeToFit style={{ color: goldBase, shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 2, elevation: 5 }} className="font-black text-xl tracking-[0.2em] uppercase italic">
                 GLIDEBOARD
              </Text>
              {/* Dynamic Horizontal Line */}
@@ -609,6 +807,10 @@ function FullScreenTrophyModal({
               <View className="absolute top-40 right-6">
                 <Sparkles size={18} color={goldHighlight} opacity={0.5} />
               </View>
+              {isMajorMilestone && <>
+                <View className="absolute top-24 left-8"><Star size={14} color={goldBright} fill={goldBright} opacity={0.7} /></View>
+                <View className="absolute bottom-32 right-8"><Star size={16} color={goldHighlight} fill={goldHighlight} opacity={0.65} /></View>
+              </>}
             </>
           )}
         </View>
@@ -856,15 +1058,22 @@ export default function TrophiesScreen() {
     ];
   }, [workoutHistory, stats.workoutsThisWeek, stats.streak, stats.weeklyStreak]);
 
-  // Rep milestones. `dateLabel` is the date cumulative reps first crossed the
-  // target (only shown when earned).
-  const repMilestones = useMemo(() => {
-    return [100, 500, 1000, 2000, 5000, 7500, 10000, 15000, 20000, 25000, 30000, 35000, 40000].map(reps => {
-      const earned = stats.totalReps >= reps;
-      const date = earned ? getRepMilestoneDate(workoutHistory, reps) : null;
-      return { reps, earned, dateLabel: date ? formatTrophyDate(date) : null };
-    });
-  }, [workoutHistory, stats.totalReps]);
+  // Rep milestone laps derive from workout history without changing lifetime
+  // reps. Each 100,000-rep crossing starts a fresh set of milestone cards.
+  const repProgress = useMemo(() => getRepMilestoneProgress(workoutHistory), [workoutHistory]);
+  const repMilestones = useMemo(
+    () => repProgress.milestones.map(milestone => ({
+      ...milestone,
+      earned: milestone.reps === 100000
+        ? repProgress.completedLaps > 0
+        : repProgress.currentLapReps >= milestone.reps,
+      dateLabel: repMilestoneDateLabel(
+        milestone.dates,
+        milestone.reps === 100000 || repProgress.currentLapReps >= milestone.reps,
+      ),
+    })),
+    [repProgress],
+  );
 
   // Set of user-created exercise names (across all groups), so we can render
   // their PR titles in green — matching the Tracker's exercise dropdown.
@@ -1039,17 +1248,19 @@ export default function TrophiesScreen() {
       {/* Rep Milestones */}
       <CollapsibleSection title="Rep Milestones" isLarge={largeDisplayMode} {...sectionProps('reps')}>
         <View className="flex-row flex-wrap px-2">
-          {repMilestones.map((milestone, index) => {
+          {repMilestones.filter(milestone => milestone.reps < 50000).map(milestone => {
+            const accentColor = repProgress.currentLap > 1 ? '#8792A0' : '#f97316';
             const trophyProps: TrophyCardProps = {
               icon: 'trophy',
-              title: `${milestone.reps.toLocaleString()} Total Reps`,
-              description: `Reach ${milestone.reps.toLocaleString()} total reps`,
+              title: `${milestone.reps.toLocaleString()} Reps`,
+              description: `Reach ${milestone.reps.toLocaleString()} reps this lap`,
               earned: milestone.earned,
               isLarge: largeDisplayMode,
               dateLabel: milestone.dateLabel,
+              accentColor: milestone.earned ? accentColor : undefined,
             };
             return (
-              <View key={index} className="w-1/2">
+              <View key={milestone.reps} className="w-1/2">
                 <TrophyCard
                   {...trophyProps}
                   isSelectable={true}
@@ -1059,6 +1270,56 @@ export default function TrophiesScreen() {
             );
           })}
         </View>
+        {repMilestones.filter(milestone => milestone.reps >= 50000 && milestone.reps < 100000).map(milestone => {
+          const accentColor = repProgress.currentLap > 1 ? '#8792A0' : '#f97316';
+          const tier = REP_MILESTONE_TIERS.find(item => item.reps === milestone.reps);
+          const trophyProps: TrophyCardProps = {
+            icon: 'trophy',
+            title: `${milestone.reps.toLocaleString()} Reps`,
+            description: tier?.caption ?? 'A major rep milestone',
+            earned: milestone.earned,
+            isLarge: largeDisplayMode,
+            dateLabel: milestone.dateLabel,
+            accentColor: milestone.earned ? accentColor : undefined,
+            celebrationLevel: Math.floor(milestone.reps / 10000),
+          };
+          return (
+            <RepMilestoneCard
+              key={milestone.reps}
+              reps={milestone.reps}
+              dates={milestone.dates}
+              earned={milestone.earned}
+              currentLap={repProgress.currentLap}
+              isLarge={largeDisplayMode}
+              onPress={() => handleTrophyPress(trophyProps)}
+            />
+          );
+        })}
+        {(() => {
+          const summit = repMilestones.find(milestone => milestone.reps === 100000);
+          if (!summit) return null;
+          const completionCount = Math.min(repProgress.completedLaps, 10);
+          const accentColor = repProgress.completedLaps >= 2 ? '#8792A0' : '#f97316';
+          const trophyProps: TrophyCardProps = {
+            icon: 'trophy',
+            title: '100,000 Reps',
+            description: completionCount > 0 ? REP_COMPLETION_NAMES[completionCount - 1] : 'The Summit Awaits',
+            earned: summit.earned,
+            isLarge: true,
+            dateLabel: summit.dates.slice(0, 10).map((date, index) => `${REP_COMPLETION_NAMES[index]}: ${formatTrophyDate(date)}`).join(' · '),
+            accentColor: summit.earned ? accentColor : undefined,
+            celebrationLevel: 10,
+          };
+          return (
+            <RepSummitCard
+              dates={summit.dates}
+              completedLaps={repProgress.completedLaps}
+              currentLap={repProgress.currentLap}
+              isLarge={largeDisplayMode}
+              onPress={() => handleTrophyPress(trophyProps)}
+            />
+          );
+        })()}
       </CollapsibleSection>
 
       {/* Exercise PRs */}
