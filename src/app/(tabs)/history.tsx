@@ -6,6 +6,7 @@ import { ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Pencil } from 'lucid
 import { useWorkoutStore, type Workout, type WorkoutSet } from '@/lib/workout';
 import { useSettingsStore, useTextScaleSubscription, TEXT_SIZE_FACTORS } from '@/lib/settings';
 import { EditSetModal } from '@/components/EditSetModal';
+import HistoryExport from '@/components/HistoryExport';
 
 const DAYS_OF_WEEK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = [
@@ -251,6 +252,8 @@ export default function HistoryScreen() {
       <Text style={{ fontSize: fs(largeDisplayMode ? 30 : 38) }} className="text-white font-bold text-center">
         History
       </Text>
+
+      <HistoryExport workouts={workoutHistory} />
 
       {/* Toggle Calendar */}
       <Pressable
