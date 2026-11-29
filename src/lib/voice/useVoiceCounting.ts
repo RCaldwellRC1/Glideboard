@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { Audio } from 'expo-av';
+import { Platform } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { remoteLog } from '@/lib/remoteLog';
 import {
@@ -162,6 +163,9 @@ export function useVoiceCounting(
   const startingRef = useRef(false);          // guards against overlapping chunk starts
   const startFailureCountRef = useRef(0);     // consecutive prepare failures
   const meteringTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const deadlineRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const generationRef = useRef(0);
+  const androidUnloadRef = useRef<Promise<unknown> | null>(null);
   const chunkStartTimeRef = useRef(0);
   const speechDetectedRef = useRef(false);
   const silenceStartRef = useRef<number | null>(null);
@@ -169,7 +173,21 @@ export function useVoiceCounting(
   const onRepCountedRef = useRef(onRepCounted);
   onRepCountedRef.current = onRepCounted;
 
+  const unloadAndroid = useCallback(async (recording: Audio.Recording) => {
+    const pending = recording.stopAndUnloadAsync();
+    androidUnloadRef.current = pending;
+    try { return await pending; }
+    finally { if (androidUnloadRef.current === pending) androidUnloadRef.current = null; }
+  }, []);
+
+  const clearDeadline = useCallback(() => {
+    if (deadlineRef.current !== null) clearTimeout(deadlineRef.current);
+    deadlineRef.current = null;
+  }, []);
+
   const transcribeAndProcess = useCallback(async (uri: string) => {
+    const generation = generationRef.current;
+    const isCurrent = () => Platform.OS !== 'android' || generationRef.current === generation;
     if (!BACKEND_URL) {
       console.warn('[VOICE] No backend URL configured');
       remoteLog('voice_error', { reason: 'no_backend_url' });
@@ -206,6 +224,7 @@ export function useVoiceCounting(
         }
       }
 
+      if (!isCurrent()) return;
       if (!response) {
         // fetch itself threw both times → we genuinely couldn't reach the server.
         console.warn('[VOICE] Transcription network error:', lastNetworkErr);
@@ -225,9 +244,11 @@ export function useVoiceCounting(
         const body = await response.text().catch(() => '');
         console.warn('[VOICE] Transcription failed:', response.status, body);
         remoteLog('voice_error', { reason: 'http', status: response.status, body: body.slice(0, 200) });
+        if (Platform.OS === 'android' && isCurrent()) setError('Voice counting service unavailable — retrying');
         return;
       }
       const data = await response.json();
+      if (!isCurrent()) return;
       const text: string = data.text || '';
       if (!text) return;
 
@@ -274,12 +295,15 @@ export function useVoiceCounting(
       console.error('[VOICE] Transcription error:', err);
       remoteLog('voice_error', { reason: 'parse', message: String(err).slice(0, 200) });
     } finally {
-      setIsProcessing(false);
+      if (isCurrent()) setIsProcessing(false);
     }
   }, []);
 
   // Stop the current recording, transcribe it, then immediately start the next one
   const finishChunk = useCallback(async (recording: Audio.Recording) => {
+    if (Platform.OS === 'android' && recordingRef.current !== recording) return;
+    const generation = generationRef.current;
+    clearDeadline();
     if (meteringTimerRef.current) {
       clearTimeout(meteringTimerRef.current);
       meteringTimerRef.current = null;
@@ -294,25 +318,30 @@ export function useVoiceCounting(
     // move on to the next chunk.
     if (claimTeardown(recording)) {
       try {
-        const status = await recording.getStatusAsync();
-        const duration = status.durationMillis ?? 0;
         const uri = recording.getURI();
-        await recording.stopAndUnloadAsync();
+        const status = Platform.OS === 'android'
+          ? await unloadAndroid(recording)
+          : await recording.getStatusAsync();
+        if (Platform.OS !== 'android') await recording.stopAndUnloadAsync();
 
-        if (duration >= MIN_CHUNK_MS && uri) {
+        if ((status.durationMillis ?? 0) >= MIN_CHUNK_MS && uri &&
+            (Platform.OS !== 'android' || generationRef.current === generation)) {
           // Fire-and-forget transcription so the next chunk starts immediately
           transcribeAndProcess(uri);
         }
-      } catch {
-        // ignore cleanup errors
+      } catch (error) {
+        if (Platform.OS === 'android' && generationRef.current === generation) {
+          console.warn('[VOICE] Android microphone clip could not be saved', error);
+          setError('Couldn’t capture audio — retrying');
+        }
       }
     }
 
     // Start the next chunk right away if still active
-    if (shouldListenRef.current) {
+    if (shouldListenRef.current && (Platform.OS !== 'android' || generationRef.current === generation)) {
       startChunk();
     }
-  }, [transcribeAndProcess]); // startChunk added below via ref
+  }, [clearDeadline, transcribeAndProcess, unloadAndroid]); // startChunk added below via ref
 
   const finishChunkRef = useRef(finishChunk);
   finishChunkRef.current = finishChunk;
@@ -323,6 +352,7 @@ export function useVoiceCounting(
     // — iOS only allows one prepared AVAudioRecorder, and a collision leaves the
     // audio session wedged ("recorder not prepared") for every subsequent try.
     if (startingRef.current) return;
+    const generation = generationRef.current;
     startingRef.current = true;
 
     // Tracked outside the try so the catch can unload it. expo-av allows only
@@ -342,6 +372,14 @@ export function useVoiceCounting(
       }
       // Reclaim expo-av's single global slot from any orphaned recorder (e.g.
       // one stranded by a Fast Refresh or remount) before we try to prepare.
+      if (Platform.OS === 'android') {
+        await androidUnloadRef.current?.catch(() => {});
+        if (!shouldListenRef.current || generationRef.current !== generation) {
+          startingRef.current = false;
+          if (shouldListenRef.current) void startChunk();
+          return;
+        }
+      }
       await releaseActiveRecorder();
 
       await Audio.setAudioModeAsync({ allowsRecordingIOS: true, playsInSilentModeIOS: true });
@@ -366,7 +404,14 @@ export function useVoiceCounting(
         }
       }
       await recording.startAsync();
+      if (Platform.OS === 'android' && (!shouldListenRef.current || generationRef.current !== generation)) {
+        await safeUnload(recording);
+        startingRef.current = false;
+        if (shouldListenRef.current) void startChunk();
+        return;
+      }
       recordingRef.current = recording;
+      if (Platform.OS === 'android') setIsListening(true);
       setActiveRecording(recording);
       chunkStartTimeRef.current = Date.now();
       speechDetectedRef.current = false;
@@ -379,6 +424,12 @@ export function useVoiceCounting(
       // Non-null handle for the polling closure (recording is nullable so the
       // catch can unload it on failure).
       const activeRecording = recording;
+      if (Platform.OS === 'android') {
+        // Independent of native status reads, which can fail or never settle.
+        deadlineRef.current = setTimeout(() => {
+          void finishChunkRef.current(activeRecording);
+        }, MAX_CHUNK_MS);
+      }
 
       // Poll audio metering to detect when a word has been spoken
       const pollMetering = async () => {
@@ -391,6 +442,7 @@ export function useVoiceCounting(
           return;
         }
 
+        if (Platform.OS === 'android' && recordingRef.current !== activeRecording) return;
         if (!status.isRecording) return;
 
         const metering = status.metering ?? -160;
@@ -454,12 +506,24 @@ export function useVoiceCounting(
       // Back off a touch longer each time while the session recovers.
       meteringTimerRef.current = setTimeout(() => startChunk(), 400 * startFailureCountRef.current);
     }
-  }, []);
+  }, [unloadAndroid]);
 
   const startListening = useCallback(async () => {
     if (shouldListenRef.current) return;
 
-    const { status } = await Audio.requestPermissionsAsync();
+    let status: string;
+    const generation = ++generationRef.current;
+    if (Platform.OS === 'android' && !BACKEND_URL) {
+      setError('Voice counting is not configured in this build');
+      return;
+    }
+    try {
+      ({ status } = await Audio.requestPermissionsAsync());
+    } catch {
+      if (generationRef.current === generation) setError('Couldn’t access the microphone');
+      return;
+    }
+    if (Platform.OS === 'android' && generationRef.current !== generation) return;
     if (status !== 'granted') {
       setError('Microphone permission denied');
       return;
@@ -468,17 +532,24 @@ export function useVoiceCounting(
     setError(null);
     lastCountedRef.current = 0;
     startFailureCountRef.current = 0;
-    startingRef.current = false;
+    if (Platform.OS !== 'android') startingRef.current = false;
     shouldListenRef.current = true;
-    setIsListening(true);
+    if (Platform.OS !== 'android') setIsListening(true);
+    else setIsProcessing(false);
     console.log('[VOICE] Listening started');
     await startChunk();
   }, [startChunk]);
 
   const stopListening = useCallback(async () => {
+    if (Platform.OS === 'android') {
+      generationRef.current += 1;
+      clearDeadline();
+      setIsListening(false);
+      setIsProcessing(false);
+    }
     if (!shouldListenRef.current) return;
     shouldListenRef.current = false;
-    startingRef.current = false;
+    if (Platform.OS !== 'android') startingRef.current = false;
 
     if (meteringTimerRef.current) {
       clearTimeout(meteringTimerRef.current);
@@ -492,11 +563,15 @@ export function useVoiceCounting(
       // stop-and-unload the same recorder (double unload crashes native).
       if (claimTeardown(rec)) {
         try {
-          const status = await rec.getStatusAsync();
-          const uri = rec.getURI();
-          await rec.stopAndUnloadAsync();
-          if ((status.durationMillis ?? 0) >= MIN_CHUNK_MS && uri) {
-            transcribeAndProcess(uri);
+          if (Platform.OS === 'android') {
+            // Android Tracker snapshots reps when End Set is tapped. Discard
+            // the partial clip rather than applying late reps to the next set.
+            await unloadAndroid(rec);
+          } else {
+            const status = await rec.getStatusAsync();
+            const uri = rec.getURI();
+            await rec.stopAndUnloadAsync();
+            if ((status.durationMillis ?? 0) >= MIN_CHUNK_MS && uri) transcribeAndProcess(uri);
           }
         } catch { /* ignore */ }
       }
@@ -505,7 +580,7 @@ export function useVoiceCounting(
     await Audio.setAudioModeAsync({ allowsRecordingIOS: false });
     setIsListening(false);
     console.log('[VOICE] Listening stopped');
-  }, [transcribeAndProcess]);
+  }, [clearDeadline, transcribeAndProcess, unloadAndroid]);
 
   // Start a fresh count without stopping the mic. Used when the user switches
   // exercises mid-set: reps are counted UP from the last number heard, so a
@@ -521,6 +596,8 @@ export function useVoiceCounting(
 
   useEffect(() => {
     return () => {
+      generationRef.current += 1;
+      clearDeadline();
       shouldListenRef.current = false;
       if (meteringTimerRef.current) clearTimeout(meteringTimerRef.current);
       if (recordingRef.current) {
@@ -532,7 +609,7 @@ export function useVoiceCounting(
         safeUnload(rec);
       }
     };
-  }, []);
+  }, [clearDeadline]);
 
   return { isListening, isProcessing, lastTranscription, error, startListening, stopListening, resetCount };
 }

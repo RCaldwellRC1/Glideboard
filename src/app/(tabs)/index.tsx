@@ -556,18 +556,13 @@ export default function TrackerScreen() {
     }
   }, [currentExercise, resetVoiceCount]);
 
-  // Auto-start/stop voice listening when set starts/ends
+  // Start once per eligible set, not when the recorder reports a state change.
+  const shouldStartVoice = isSetActive && effectiveMode === 'voice' && !showConfirmModal;
   useEffect(() => {
-    if (effectiveMode === 'voice') {
-      // Don't (re)start the mic while the confirmation modal is open — the set
-      // is effectively over and we're just waiting on the user to confirm.
-      if (isSetActive && !isVoiceListening && !showConfirmModal) {
-        startVoiceListening();
-      } else if ((!isSetActive || showConfirmModal) && isVoiceListening) {
-        stopVoiceListening();
-      }
-    }
-  }, [isSetActive, effectiveMode, isVoiceListening, showConfirmModal, startVoiceListening, stopVoiceListening]);
+    if (!shouldStartVoice) return;
+    void startVoiceListening();
+    return () => { void stopVoiceListening(); };
+  }, [shouldStartVoice, startVoiceListening, stopVoiceListening]);
 
   // Load data on mount
   useEffect(() => {
@@ -954,7 +949,13 @@ export default function TrackerScreen() {
         {/* Status Indicator */}
         {isSetActive && effectiveMode === 'motion' && (
           <View className="mx-3 mt-3">
-            {isStabilizing ? (
+            {Platform.OS === 'android' && !isListening && setupSecondsLeft === 0 ? (
+              <View className="items-center bg-yellow-500/20 rounded-lg py-2 px-4">
+                <Text className="text-yellow-400 text-center font-medium">
+                  Waiting for motion sensor. If it doesn’t resume, end the set and try Voice.
+                </Text>
+              </View>
+            ) : isStabilizing ? (
               <View className="flex-row items-center justify-center bg-yellow-500/20 rounded-lg py-2 px-4">
                 <Loader size={16} color="#eab308" />
                 <Text numberOfLines={1} adjustsFontSizeToFit className={`text-yellow-500 ml-2 font-medium flex-shrink ${largeDisplayMode ? 'text-sm' : 'text-base'}`}>
@@ -996,7 +997,7 @@ export default function TrackerScreen() {
             ) : (
               <View className="flex-row items-center justify-center bg-green-500/20 rounded-lg py-2 px-4">
                 <Text className={`text-green-500 font-medium ${largeDisplayMode ? 'text-sm' : 'text-base'}`}>
-                  Listening — count your reps out loud
+                  {isVoiceListening ? 'Listening — count your reps out loud' : 'Starting microphone…'}
                 </Text>
               </View>
             )}

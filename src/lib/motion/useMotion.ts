@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { DeviceMotion } from 'expo-sensors';
+import { Accelerometer, DeviceMotion, type DeviceMotionMeasurement } from 'expo-sensors';
 import { Platform } from 'react-native';
 import type {
   MotionState,
@@ -71,6 +71,9 @@ export function useMotion(options: UseMotionOptions = {}): UseMotionResult {
   // Subscription ref
   const subscriptionRef = useRef<ReturnType<typeof DeviceMotion.addListener> | null>(null);
 
+  const androidSampleTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const androidStartGeneration = useRef(0);
+
   // Track sustained motion
   const motionStartTime = useRef<number | null>(null);
 
@@ -79,6 +82,9 @@ export function useMotion(options: UseMotionOptions = {}): UseMotionResult {
   }, []);
 
   const stop = useCallback(() => {
+    androidStartGeneration.current += 1;
+    if (androidSampleTimer.current !== null) clearInterval(androidSampleTimer.current);
+    androidSampleTimer.current = null;
     if (subscriptionRef.current) {
       subscriptionRef.current.remove();
       subscriptionRef.current = null;
@@ -87,23 +93,7 @@ export function useMotion(options: UseMotionOptions = {}): UseMotionResult {
   }, []);
 
   const start = useCallback(async () => {
-    // Check availability
-    const available = await DeviceMotion.isAvailableAsync();
-    setIsAvailable(available);
-
-    if (!available) {
-      console.warn('DeviceMotion is not available on this device');
-      return;
-    }
-
-    // Set update interval
-    DeviceMotion.setUpdateInterval(updateInterval);
-
-    // Remove existing subscription if any
-    stop();
-
-    // Start listening
-    subscriptionRef.current = DeviceMotion.addListener((data) => {
+    const receiveSample = (data: Partial<DeviceMotionMeasurement>) => {
       // Safely extract data with defaults
       const rawAcceleration: Vector3 = data.acceleration ?? { x: 0, y: 0, z: 0 };
       const rawAccelGravity: Vector3 = data.accelerationIncludingGravity ?? { x: 0, y: 0, z: 0 };
@@ -169,8 +159,58 @@ export function useMotion(options: UseMotionOptions = {}): UseMotionResult {
         isMoving,
         orientation: deviceOrientation,
       });
-    });
+    };
 
+    if (Platform.OS === 'android') {
+      // Expo DeviceMotion requires additional sensors some Android tablets lack.
+      // Rep detection uses only acceleration including gravity. Expo's
+      // Accelerometer already includes gravity and reports its values in g.
+      stop();
+      const generation = androidStartGeneration.current;
+      try {
+        const available = await Accelerometer.isAvailableAsync();
+        if (generation !== androidStartGeneration.current) return;
+        setIsAvailable(available);
+        if (!available) return;
+        let lastSampleAt = 0;
+        let healthy = false;
+        Accelerometer.setUpdateInterval(updateInterval);
+        subscriptionRef.current = Accelerometer.addListener(({ x, y, z }) => {
+          if (generation !== androidStartGeneration.current ||
+              ![x, y, z].every(Number.isFinite) || (x === 0 && y === 0 && z === 0)) return;
+          lastSampleAt = Date.now();
+          receiveSample({ accelerationIncludingGravity: {
+            x: x * 9.80665, y: y * 9.80665, z: z * 9.80665, timestamp: lastSampleAt,
+          } });
+          if (!healthy) {
+            healthy = true;
+            setIsListening(true);
+          }
+        });
+        androidSampleTimer.current = setInterval(() => {
+          if (healthy && Date.now() - lastSampleAt >= 2000) {
+            healthy = false;
+            setIsListening(false);
+          }
+        }, 500);
+      } catch (error) {
+        if (generation !== androidStartGeneration.current) return;
+        stop();
+        setIsAvailable(false);
+        console.warn('[MOTION] Android accelerometer failed to start', error);
+      }
+      return;
+    }
+
+    const available = await DeviceMotion.isAvailableAsync();
+    setIsAvailable(available);
+    if (!available) {
+      console.warn('DeviceMotion is not available on this device');
+      return;
+    }
+    DeviceMotion.setUpdateInterval(updateInterval);
+    stop();
+    subscriptionRef.current = DeviceMotion.addListener(receiveSample);
     setIsListening(true);
   }, [updateInterval, smoothingFactor, thresholds, stop]);
 

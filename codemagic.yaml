@@ -16,7 +16,8 @@ workflows:
       vars:
         # Choose the next unused Play Console version code before each release.
         # Codemagic's build index is independent of the Play version sequence.
-        ANDROID_RELEASE_VERSION_CODE: "358"
+        ANDROID_RELEASE_VERSION_CODE: "359"
+        EXPO_PUBLIC_BACKEND_URL: "https://heaped-twig.vibecode.run"
     cache:
       cache_paths:
         - $HOME/.gradle/caches
@@ -67,7 +68,10 @@ workflows:
         script: echo "sdk.dir=$ANDROID_SDK_ROOT" > android/local.properties
 
       - name: Build AAB
-        script: cd android && ./gradlew bundleRelease
+        script: |
+          set -e
+          node -e 'const url = new URL(process.env.EXPO_PUBLIC_BACKEND_URL ?? ""); if (url.protocol !== "https:" || url.pathname !== "/" || url.search || url.hash || url.username || url.password || process.env.EXPO_PUBLIC_BACKEND_URL.endsWith("/")) throw new Error("EXPO_PUBLIC_BACKEND_URL must be an HTTPS origin without a trailing slash");'
+          cd android && ./gradlew bundleRelease
 
       - name: Assert AAB is not debug-signed
         script: |
