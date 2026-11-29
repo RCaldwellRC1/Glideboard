@@ -13,6 +13,10 @@ workflows:
         - glideboard_keystore
       node: 20.18.0
       java: 17
+      vars:
+        # Choose the next unused Play Console version code before each release.
+        # Codemagic's build index is independent of the Play version sequence.
+        ANDROID_RELEASE_VERSION_CODE: "356"
     cache:
       cache_paths:
         - $HOME/.gradle/caches
@@ -38,7 +42,18 @@ workflows:
         script: bun install --frozen-lockfile
 
       - name: Expo prebuild (android)
-        script: npx expo prebuild --platform android --clean
+        script: |
+          set -e
+          if ! [[ "$ANDROID_RELEASE_VERSION_CODE" =~ ^[1-9][0-9]{0,9}$ ]] || [ "$ANDROID_RELEASE_VERSION_CODE" -gt 2100000000 ]; then
+            printf 'FAIL: ANDROID_RELEASE_VERSION_CODE must be an integer from 1 to 2100000000.\n' >&2
+            exit 1
+          fi
+          BUILD_NUMBER="$ANDROID_RELEASE_VERSION_CODE" npx expo prebuild --platform android --clean
+          if ! grep -Eq "^[[:space:]]*versionCode[[:space:]]+${ANDROID_RELEASE_VERSION_CODE}[[:space:]]*$" android/app/build.gradle; then
+            printf 'FAIL: generated Android build did not use version code %s.\n' "$ANDROID_RELEASE_VERSION_CODE" >&2
+            exit 1
+          fi
+          printf 'OK: verified Android version code %s.\n' "$ANDROID_RELEASE_VERSION_CODE"
 
       - name: Assert release signing was injected
         script: |
