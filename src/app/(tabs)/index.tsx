@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { View, Text, Pressable, ScrollView, TextInput, Keyboard } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { View, Text, Pressable, ScrollView, TextInput, Keyboard, KeyboardAvoidingView, Modal, Platform } from 'react-native';
+import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Target, Loader, Plus, Check, ClipboardList } from 'lucide-react-native';
+import { ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Target, Loader, Plus, Check, ClipboardList, X } from 'lucide-react-native';
 import {
   useWorkoutStore,
   EXERCISE_GROUPS,
@@ -27,9 +27,7 @@ import { WeightInput } from '@/components/WeightPad';
 import { TimedExerciseRunner, type TimedRunnerHandle } from '@/components/TimedExerciseRunner';
 import { RepModeToggle } from '@/components/RepModeToggle';
 
-// A single "Press and hold to add Exercize" slot. After a 2-second long press
-// the keyboard appears and the user types a new exercise name; pressing
-// Return/Enter (or the green checkmark) creates it.
+// Tap to name a custom exercise in this category.
 function AddExerciseSlot({
   group,
   onAdd,
@@ -61,6 +59,7 @@ function AddExerciseSlot({
           value={text}
           onChangeText={setText}
           autoFocus
+          accessibilityLabel="New exercise name"
           placeholder="Type exercise name"
           placeholderTextColor="#6b7280"
           returnKeyType="done"
@@ -70,10 +69,10 @@ function AddExerciseSlot({
             // Bail out of editing if they tapped away without typing anything.
             if (text.trim().length === 0) setEditing(false);
           }}
-          className={`flex-1 ${isLarge ? 'text-base' : 'text-lg'}`}
+          className={`flex-1 min-w-0 ${isLarge ? 'text-base' : 'text-lg'}`}
           style={{ color }}
         />
-        <Pressable onPress={commit} hitSlop={12} className="ml-2 active:opacity-60">
+        <Pressable onPress={commit} accessibilityRole="button" accessibilityLabel="Save exercise" hitSlop={12} className="ml-2 active:opacity-60">
           <Check size={isLarge ? 20 : 22} color={color} />
         </Pressable>
       </View>
@@ -82,13 +81,13 @@ function AddExerciseSlot({
 
   return (
     <Pressable
-      delayLongPress={2000}
-      onLongPress={() => setEditing(true)}
-      className={`px-4 ${isLarge ? 'py-2.5' : 'py-3'} flex-row items-center active:bg-gray-800`}
+      accessibilityRole="button"
+      onPress={() => setEditing(true)}
+      className="px-4 min-h-[44px] flex-row items-center active:bg-gray-800"
     >
       <Plus size={isLarge ? 14 : 16} color={color} />
-      <Text className={`italic ml-2 ${isLarge ? 'text-sm' : 'text-base'}`} style={{ color: `${color}b3` }}>
-        Press and hold to add Exercize
+      <Text className={`font-semibold ml-2 ${isLarge ? 'text-sm' : 'text-base'}`} style={{ color }}>
+        Add Exercise
       </Text>
     </Pressable>
   );
@@ -138,7 +137,7 @@ function CustomExerciseRow({
           autoCapitalize="words"
           onSubmitEditing={commit}
           onBlur={commit}
-          className={`flex-1 ${isLarge ? 'text-base' : 'text-lg'}`}
+          className={`flex-1 min-w-0 ${isLarge ? 'text-base' : 'text-lg'}`}
           style={{ color }}
         />
         <Pressable onPress={commit} hitSlop={12} className="ml-2 active:opacity-60">
@@ -241,6 +240,9 @@ function ExerciseDropdown({
       <Text className={`text-gray-500 mb-1 tracking-wide ${isLarge ? 'text-xs' : 'text-sm'}`}>EXERCISE</Text>
       <Pressable
         onPress={onToggle}
+        accessibilityRole="button"
+        accessibilityLabel={`Exercise: ${value}`}
+        accessibilityState={{ expanded: isOpen }}
         className={`bg-gray-900 rounded-lg flex-row items-center justify-between ${isLarge ? 'px-3 py-3' : 'px-4 py-3'}`}
       >
         <Text numberOfLines={1} adjustsFontSizeToFit className={`font-semibold uppercase flex-1 mr-1 ${isLarge ? 'text-base' : 'text-lg'}`} style={{ color: valueColor }}>{value}</Text>
@@ -252,130 +254,152 @@ function ExerciseDropdown({
       </Pressable>
 
       {isOpen && (
-        <View className={`absolute left-0 right-0 bg-gray-900 rounded-xl z-50 overflow-hidden shadow-lg shadow-black/50 ${activeGroup === null ? 'max-h-[520px]' : 'max-h-80'} ${isLarge ? 'top-14' : 'top-16'}`}>
-          <ScrollView
-            showsVerticalScrollIndicator={false}
-            nestedScrollEnabled
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={{ paddingVertical: 6 }}
-          >
-            {activeGroup === null ? (
-              // Level 1: sections. Body sections (orange), then the custom
-              // categories Free Style (green) & Timed (purple).
-              <>
-                {bodyGroups.map((group) => (
-                  <Pressable
-                    key={group.name}
-                    onPress={() => setExpandedGroup(group.name)}
-                    className={`mx-2 px-3 rounded-lg flex-row items-center justify-between ${isLarge ? 'py-2' : 'py-2.5'} active:bg-gray-800`}
-                  >
-                    <Text className={`font-bold ${isLarge ? 'text-base' : 'text-lg'}`} style={{ color: group.color }}>
-                      {group.name}
-                    </Text>
-                    <ChevronRight size={isLarge ? 18 : 20} color={group.color} />
-                  </Pressable>
-                ))}
-
-                {/* Custom categories — visually set apart with a divider. */}
-                <View className="mt-1.5 mx-2 border-t border-gray-800" />
-                {customCats.map((group) => (
-                  <Pressable
-                    key={group.name}
-                    onPress={() => setExpandedGroup(group.name)}
-                    className={`mx-2 px-3 rounded-lg flex-row items-center justify-between ${isLarge ? 'py-2' : 'py-2.5'} active:bg-gray-800`}
-                  >
-                    <Text className={`font-bold ${isLarge ? 'text-base' : 'text-lg'}`} style={{ color: group.color }}>
-                      {group.name}
-                    </Text>
-                    <ChevronRight size={isLarge ? 18 : 20} color={group.color} />
-                  </Pressable>
-                ))}
-
-                {/* Separate expandable entry: Coach's Routines (guided programs). */}
-                <View className="mt-1.5 mx-2 border-t border-gray-800" />
-                <Pressable
-                  onPress={() => {
-                    onToggle();
-                    onOpenCoach();
-                  }}
-                  className={`mt-1.5 mb-1 mx-2 px-3 rounded-lg flex-row items-center justify-between ${isLarge ? 'py-2.5' : 'py-3'} active:bg-gray-800`}
-                >
-                  <View className="flex-row items-center flex-1 mr-2">
-                    <ClipboardList size={isLarge ? 18 : 20} color="#22c55e" />
-                    <Text numberOfLines={1} className={`text-green-500 font-bold ml-2 ${isLarge ? 'text-base' : 'text-lg'}`}>
-                      Coach's Routines
-                    </Text>
-                  </View>
-                  <ChevronRight size={isLarge ? 18 : 20} color="#22c55e" />
-                </Pressable>
-              </>
-            ) : (
-              // Level 2: exercises within the chosen section.
-              <>
-                <Pressable
-                  onPress={() => setExpandedGroup(null)}
-                  className={`px-3 flex-row items-center ${isLarge ? 'py-2.5' : 'py-3'} border-b border-gray-800`}
-                >
-                  <ChevronLeft size={isLarge ? 18 : 20} color={activeGroup.color} />
-                  <Text className={`font-bold ml-1 ${isLarge ? 'text-base' : 'text-lg'}`} style={{ color: activeGroup.color }}>
-                    {activeGroup.name}
-                  </Text>
-                </Pressable>
-
-                {activeGroup.exercises.map((exercise) => (
-                  <Pressable
-                    key={exercise}
-                    onPress={() => {
-                      onSelect(exercise);
-                      onToggle();
-                    }}
-                    className={`px-4 ${isLarge ? 'py-2.5' : 'py-3'} ${value === exercise ? 'bg-gray-800' : ''}`}
-                  >
-                    <Text
-                      className={`${isLarge ? 'text-base' : 'text-lg'} ${
-                        value === exercise ? 'text-orange-500' : 'text-white'
-                      }`}
+        <Modal animationType="slide" onRequestClose={onToggle}>
+          <SafeAreaProvider style={{ flex: 1, backgroundColor: "#111827" }}>
+            <SafeAreaView className="flex-1" edges={['top', 'bottom', 'left', 'right']}>
+              <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+                <View className="flex-row items-center px-3 border-b border-gray-800">
+                  {activeGroup && (
+                    <Pressable
+                      onPress={() => { Keyboard.dismiss(); setExpandedGroup(null); }}
+                      accessibilityRole="button"
+                      accessibilityLabel="Back to exercise categories"
+                      className="h-12 w-11 items-center justify-center"
                     >
-                      {exercise}
-                    </Text>
-                  </Pressable>
-                ))}
-
-                {/* Empty-state hint for the custom categories before anything
-                    has been added, so the section doesn't look broken. */}
-                {isCustomCategory && groupCustom.length === 0 ? (
-                  <Text className={`px-4 py-2 italic text-gray-500 ${isLarge ? 'text-sm' : 'text-sm'}`}>
-                    {expandedGroup === TIMED_GROUP
-                      ? 'Add a hold like “Plank” or “Wall Sit”.'
-                      : 'Add your own lift or calisthenic move.'}
+                      <ChevronLeft size={22} color={activeGroup.color} />
+                    </Pressable>
+                  )}
+                  <Text accessibilityRole="header" className="flex-1 text-lg font-bold text-white" style={{ color: activeGroup?.color }}>
+                    {activeGroup?.name ?? 'Exercises'}
                   </Text>
-                ) : null}
+                  <Pressable
+                    onPress={() => { Keyboard.dismiss(); onToggle(); }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Close exercises"
+                    className="h-12 w-11 items-center justify-center"
+                  >
+                    <X size={20} color="#9ca3af" />
+                  </Pressable>
+                </View>
+                {activeGroup && (
+                  <View className="border-b border-gray-800">
+                    <AddExerciseSlot key={activeGroup.name} group={activeGroup.name} onAdd={onAddCustom} isLarge={isLarge} color={activeGroup.color} />
+                  </View>
+                )}
+                {/* The modal gives the catalog a scroll area independent of the Tracker. */}
+                <ScrollView
+                  key={activeGroup?.name ?? 'categories'}
+                  testID="exercise-picker-scroll"
+                  style={{ flex: 1 }}
+                  keyboardShouldPersistTaps="handled"
+                  contentContainerStyle={{ paddingVertical: 6 }}
+                >
+                  {activeGroup === null ? (
+                    // Level 1: sections. Body sections (orange), then the custom
+                    // categories Free Style (green) & Timed (purple).
+                    <>
+                      {bodyGroups.map((group) => (
+                        <Pressable
+                          key={group.name}
+                          onPress={() => setExpandedGroup(group.name)}
+                          className={`mx-2 px-3 rounded-lg flex-row items-center justify-between ${isLarge ? 'py-2' : 'py-2.5'} active:bg-gray-800`}
+                        >
+                          <Text className={`font-bold ${isLarge ? 'text-base' : 'text-lg'}`} style={{ color: group.color }}>
+                            {group.name}
+                          </Text>
+                          <ChevronRight size={isLarge ? 18 : 20} color={group.color} />
+                        </Pressable>
+                      ))}
 
-                {/* User-created exercises in the section's color. Tap to select,
-                    press & hold to rename. */}
-                {groupCustom.map((exercise) => (
-                  <CustomExerciseRow
-                    key={exercise}
-                    exercise={exercise}
-                    group={activeGroup.name}
-                    selected={value === exercise}
-                    onSelect={(ex) => {
-                      onSelect(ex);
-                      onToggle();
-                    }}
-                    onRename={onRenameCustom}
-                    isLarge={isLarge}
-                    color={activeGroup.color}
-                  />
-                ))}
+                      {/* Custom categories — visually set apart with a divider. */}
+                      <View className="mt-1.5 mx-2 border-t border-gray-800" />
+                      {customCats.map((group) => (
+                        <Pressable
+                          key={group.name}
+                          onPress={() => setExpandedGroup(group.name)}
+                          className={`mx-2 px-3 rounded-lg flex-row items-center justify-between ${isLarge ? 'py-2' : 'py-2.5'} active:bg-gray-800`}
+                        >
+                          <Text className={`font-bold ${isLarge ? 'text-base' : 'text-lg'}`} style={{ color: group.color }}>
+                            {group.name}
+                          </Text>
+                          <ChevronRight size={isLarge ? 18 : 20} color={group.color} />
+                        </Pressable>
+                      ))}
 
-                {/* Slots to add your own exercise to this section. */}
-                <AddExerciseSlot group={activeGroup.name} onAdd={onAddCustom} isLarge={isLarge} color={activeGroup.color} />
-                <AddExerciseSlot group={activeGroup.name} onAdd={onAddCustom} isLarge={isLarge} color={activeGroup.color} />
-              </>
-            )}
-          </ScrollView>
-        </View>
+                      {/* Separate expandable entry: Coach's Routines (guided programs). */}
+                      <View className="mt-1.5 mx-2 border-t border-gray-800" />
+                      <Pressable
+                        onPress={() => {
+                          onToggle();
+                          onOpenCoach();
+                        }}
+                        className={`mt-1.5 mb-1 mx-2 px-3 rounded-lg flex-row items-center justify-between ${isLarge ? 'py-2.5' : 'py-3'} active:bg-gray-800`}
+                      >
+                        <View className="flex-row items-center flex-1 mr-2">
+                          <ClipboardList size={isLarge ? 18 : 20} color="#22c55e" />
+                          <Text numberOfLines={1} className={`text-green-500 font-bold ml-2 ${isLarge ? 'text-base' : 'text-lg'}`}>
+                            Coach's Routines
+                          </Text>
+                        </View>
+                        <ChevronRight size={isLarge ? 18 : 20} color="#22c55e" />
+                      </Pressable>
+                    </>
+                  ) : (
+                    // Level 2: exercises within the chosen section.
+                    <>
+                      {activeGroup.exercises.map((exercise) => (
+                        <Pressable
+                          key={exercise}
+                          onPress={() => {
+                            onSelect(exercise);
+                            onToggle();
+                          }}
+                          className={`px-4 ${isLarge ? 'py-2.5' : 'py-3'} ${value === exercise ? 'bg-gray-800' : ''}`}
+                        >
+                          <Text
+                            className={`${isLarge ? 'text-base' : 'text-lg'} ${
+                              value === exercise ? 'text-orange-500' : 'text-white'
+                            }`}
+                          >
+                            {exercise}
+                          </Text>
+                        </Pressable>
+                      ))}
+
+                      {/* Empty-state hint for the custom categories before anything
+                          has been added, so the section doesn't look broken. */}
+                      {isCustomCategory && groupCustom.length === 0 ? (
+                        <Text className={`px-4 py-2 italic text-gray-500 ${isLarge ? 'text-sm' : 'text-sm'}`}>
+                          {expandedGroup === TIMED_GROUP
+                            ? 'Add a hold like “Plank” or “Wall Sit”.'
+                            : 'Add your own lift or calisthenic move.'}
+                        </Text>
+                      ) : null}
+
+                      {/* User-created exercises in the section's color. Tap to select,
+                          press & hold to rename. */}
+                      {groupCustom.map((exercise) => (
+                        <CustomExerciseRow
+                          key={exercise}
+                          exercise={exercise}
+                          group={activeGroup.name}
+                          selected={value === exercise}
+                          onSelect={(ex) => {
+                            onSelect(ex);
+                            onToggle();
+                          }}
+                          onRename={onRenameCustom}
+                          isLarge={isLarge}
+                          color={activeGroup.color}
+                        />
+                      ))}
+                    </>
+                  )}
+                </ScrollView>
+              </KeyboardAvoidingView>
+            </SafeAreaView>
+          </SafeAreaProvider>
+        </Modal>
       )}
     </View>
   );
@@ -768,9 +792,9 @@ export default function TrackerScreen() {
   return (
     // NOTE: the screen root is a plain View, NOT a Pressable. Wrapping the
     // ScrollView in a Pressable made it fight the scroll gesture and get stranded
-    // in an overscrolled position (couldn't swipe back down — worst on the short
-    // Timed screen). Instead we close open dropdowns by scrolling or by tapping
-    // the transparent overlay below, which only exists while a dropdown is open.
+    // in an overscrolled position. The Exercise picker has its own modal; the
+    // in-page Incline dropdown still closes when the Tracker scrolls or when
+    // the transparent overlay below is tapped.
     <View className="flex-1 bg-black">
       <ScrollView
         className="flex-1"
@@ -782,7 +806,7 @@ export default function TrackerScreen() {
         {/* Tap-catcher: closes an open dropdown on a tap anywhere else. Mounted
             only while a dropdown is open (so it never interferes with scrolling)
             and layered below the dropdown row (z-50) but above the rest. */}
-        {(exerciseDropdownOpen || inclineDropdownOpen) && (
+        {inclineDropdownOpen && (
           <Pressable
             onPress={closeDropdowns}
             style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 40 }}

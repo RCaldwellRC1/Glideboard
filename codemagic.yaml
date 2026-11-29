@@ -16,7 +16,7 @@ workflows:
       vars:
         # Choose the next unused Play Console version code before each release.
         # Codemagic's build index is independent of the Play version sequence.
-        ANDROID_RELEASE_VERSION_CODE: "357"
+        ANDROID_RELEASE_VERSION_CODE: "358"
     cache:
       cache_paths:
         - $HOME/.gradle/caches
